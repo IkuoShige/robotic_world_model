@@ -10,6 +10,10 @@
 import argparse
 import sys
 
+# Bootstrap isaaclab paths for pip-installed isaaclab 2.1.0
+# Must be imported before any other isaaclab imports
+import isaaclab_bootstrap  # noqa: F401
+
 from isaaclab.app import AppLauncher
 
 # local imports
@@ -56,7 +60,7 @@ import os
 import time
 import torch
 
-from rsl_rl.runners import OnPolicyRunner, MBPOOnPolicyRunner
+from rsl_rl.runners import OnPolicyRunner, MBPOOnPolicyRunner, DistillationRunner
 
 from isaaclab.envs import (
     DirectMARLEnv,
@@ -69,21 +73,24 @@ from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.dict import print_dict
 from isaaclab.utils.pretrained_checkpoint import get_published_pretrained_checkpoint
 
-from isaaclab_rl.rsl_rl import RslRlBaseRunnerCfg, RslRlVecEnvWrapper, export_policy_as_jit, export_policy_as_onnx
+from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlVecEnvWrapper, export_policy_as_jit, export_policy_as_onnx
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import get_checkpoint_path
 from isaaclab_tasks.utils.hydra import hydra_task_config
 
-from omni.kit.viewport.menubar.lighting.actions import _set_lighting_mode
-_set_lighting_mode("Grey Studio") # Colored Lights
+try:
+    from omni.kit.viewport.menubar.lighting.actions import _set_lighting_mode
+    _set_lighting_mode("Grey Studio")  # Colored Lights
+except (ImportError, ModuleNotFoundError):
+    pass  # Not available in headless mode
 
 # PLACEHOLDER: Extension template (do not remove this comment)
 import mbrl.tasks  # noqa: F401
 
 
 @hydra_task_config(args_cli.task, "rsl_rl_cfg_entry_point")
-def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agent_cfg: RslRlBaseRunnerCfg):
+def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agent_cfg: RslRlOnPolicyRunnerCfg):
     """Play with RSL-RL agent."""
     task_name = args_cli.task.split(":")[-1]
     # override configurations with non-hydra CLI arguments
@@ -152,7 +159,12 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     dt = env.unwrapped.step_dt
 
     # reset environment
-    obs = env.get_observations()
+    obs_result = env.get_observations()
+    # Wrap obs as dict for policy (expects obs["policy"])
+    if isinstance(obs_result, tuple):
+        obs = {"policy": obs_result[0]}
+    else:
+        obs = {"policy": obs_result}
     timestep = 0
     env.unwrapped.init_imagination_history(agent_cfg.system_dynamics.history_horizon)
     # simulate environment
@@ -163,7 +175,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             # agent stepping
             actions = policy(obs)
             # env stepping
-            obs, _, _, _ = env.step(actions)
+            policy_obs, _, _, _ = env.step(actions)
+            obs = {"policy": policy_obs}
         if args_cli.video:
             timestep += 1
             # Exit the play loop after recording one video

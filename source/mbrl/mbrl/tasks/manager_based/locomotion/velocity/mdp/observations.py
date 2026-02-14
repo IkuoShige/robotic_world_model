@@ -13,15 +13,33 @@ from isaaclab.sensors import Camera, Imu, RayCaster, RayCasterCamera, TiledCamer
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedEnv, ManagerBasedRLEnv
 
-from isaaclab.envs.utils.io_descriptors import (
-    generic_io_descriptor,
-    record_body_names,
-    record_dtype,
-    record_joint_names,
-    record_joint_pos_offsets,
-    record_joint_vel_offsets,
-    record_shape,
-)
+# Compatibility shim for isaaclab versions without io_descriptors
+# These decorators are used for metadata/introspection only and don't affect functionality
+try:
+    from isaaclab.envs.utils.io_descriptors import (
+        generic_io_descriptor,
+        record_body_names,
+        record_dtype,
+        record_joint_names,
+        record_joint_pos_offsets,
+        record_joint_vel_offsets,
+        record_shape,
+    )
+except ImportError:
+    # Provide dummy implementations for older isaaclab versions
+    def generic_io_descriptor(*args, **kwargs):
+        """Pass-through decorator for isaaclab < 2.2 compatibility."""
+        def decorator(func):
+            return func
+        return decorator
+
+    # Dummy record functions (not used when decorator is pass-through)
+    record_body_names = None
+    record_dtype = None
+    record_joint_names = None
+    record_joint_pos_offsets = None
+    record_joint_vel_offsets = None
+    record_shape = None
 
 
 @generic_io_descriptor(
@@ -85,3 +103,44 @@ def body_lin_vel_w_norm(
     # extract the used quantities (to enable type-hinting)
     asset: Articulation = env.scene[asset_cfg.name]
     return torch.norm(asset.data.body_lin_vel_w[:, asset_cfg.body_ids, :2], dim=2)
+
+
+@generic_io_descriptor(observation_type="JointState", on_inspect=[record_shape, record_dtype, record_joint_names])
+def joint_effort(
+    env: ManagerBasedEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """The applied torque/effort of joints of an Articulation.
+
+    This is the torque computed by the actuator model and applied to the joints.
+
+    Args:
+        env: The environment.
+        asset_cfg: The Articulation associated with this observation.
+
+    Returns:
+        The applied torque of the joints. Shape is (num_envs, num_joints).
+    """
+    asset: Articulation = env.scene[asset_cfg.name]
+    return asset.data.applied_torque[:, asset_cfg.joint_ids]
+
+
+def gait_params(env: ManagerBasedEnv) -> torch.Tensor:
+    """Gait parameters: freq, offset, duration, swing_height. Shape: (N, 4)."""
+    return env.gait_generator.gaits
+
+
+def gait_swing_targets(env: ManagerBasedEnv) -> torch.Tensor:
+    """Swing height targets for each foot. Shape: (N, 2)."""
+    return torch.stack([
+        env.gait_generator.first_foot_swing_height_target,
+        env.gait_generator.second_foot_swing_height_target,
+    ], dim=1)
+
+
+def gait_clock(env: ManagerBasedEnv) -> torch.Tensor:
+    """Gait phase indices: gait_indices and swing_height_indices. Shape: (N, 2)."""
+    return torch.stack([
+        env.gait_generator.gait_indices,
+        env.gait_generator.swing_height_indices,
+    ], dim=1)

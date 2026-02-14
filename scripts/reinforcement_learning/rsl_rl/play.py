@@ -10,6 +10,10 @@
 import argparse
 import sys
 
+# Bootstrap isaaclab paths for pip-installed isaaclab 2.1.0
+# Must be imported before any other isaaclab imports
+import isaaclab_bootstrap  # noqa: F401
+
 from isaaclab.app import AppLauncher
 
 # local imports
@@ -55,7 +59,7 @@ import os
 import time
 import torch
 
-from rsl_rl.runners import DistillationRunner, OnPolicyRunner
+from rsl_rl.runners import DistillationRunner, OnPolicyRunner, MBPOOnPolicyRunner
 
 from isaaclab.envs import (
     DirectMARLEnv,
@@ -68,7 +72,7 @@ from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.dict import print_dict
 from isaaclab.utils.pretrained_checkpoint import get_published_pretrained_checkpoint
 
-from isaaclab_rl.rsl_rl import RslRlBaseRunnerCfg, RslRlVecEnvWrapper, export_policy_as_jit, export_policy_as_onnx
+from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlVecEnvWrapper, export_policy_as_jit, export_policy_as_onnx
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import get_checkpoint_path
@@ -79,7 +83,7 @@ import mbrl.tasks  # noqa: F401
 
 
 @hydra_task_config(args_cli.task, "rsl_rl_cfg_entry_point")
-def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agent_cfg: RslRlBaseRunnerCfg):
+def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agent_cfg: RslRlOnPolicyRunnerCfg):
     """Play with RSL-RL agent."""
     task_name = args_cli.task.split(":")[-1]
     # override configurations with non-hydra CLI arguments
@@ -133,6 +137,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # load previously trained model
     if agent_cfg.class_name == "OnPolicyRunner":
         runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
+    elif agent_cfg.class_name == "MBPOOnPolicyRunner":
+        runner = MBPOOnPolicyRunner(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
     elif agent_cfg.class_name == "DistillationRunner":
         runner = DistillationRunner(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
     else:
@@ -144,8 +150,22 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     dt = env.unwrapped.step_dt
 
+    # Helper to extract obs dict from Isaac Lab wrapper format
+    def get_obs_dict(obs_result, extras=None):
+        """Extract observation dict from tuple or tensor format."""
+        if isinstance(obs_result, tuple):
+            # get_observations() returns (policy_obs, {"observations": obs_dict})
+            _, obs_extras = obs_result
+            return obs_extras.get("observations", {})
+        elif extras is not None and "observations" in extras:
+            # step() returns obs tensor, but extras contains full dict
+            return extras["observations"]
+        else:
+            return obs_result
+
     # reset environment
-    obs = env.get_observations()
+    obs_result = env.get_observations()
+    obs = get_obs_dict(obs_result)
     timestep = 0
     # simulate environment
     while simulation_app.is_running():
@@ -155,7 +175,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             # agent stepping
             actions = policy(obs)
             # env stepping
-            obs, _, _, _ = env.step(actions)
+            _, _, _, extras = env.step(actions)
+            obs = get_obs_dict(None, extras)
         if args_cli.video:
             timestep += 1
             # Exit the play loop after recording one video

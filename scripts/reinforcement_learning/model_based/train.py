@@ -1,5 +1,5 @@
-from configs import BaseConfig, AnymalDFlatConfig
-from envs import BaseEnv, AnymalDFlatEnv
+from configs import BaseConfig, AnymalDFlatConfig, MiniPiFlatConfig, G1FlatConfig
+from envs import BaseEnv, AnymalDFlatEnv, MiniPiFlatEnv, G1FlatEnv
 from policy_training import PolicyTraining
 from rsl_rl.modules import ActorCritic, SystemDynamicsEnsemble
 from rsl_rl.algorithms import PPO
@@ -26,6 +26,10 @@ class ModelBasedExperiment:
     def resolve_environment_cls(self, environment):
         if environment == "anymal_d_flat":
             return AnymalDFlatEnv
+        elif environment == "minipi_flat":
+            return MiniPiFlatEnv
+        elif environment == "g1_flat":
+            return G1FlatEnv
         else:
             raise ValueError(f"Unknown environment: {environment}")
 
@@ -299,8 +303,11 @@ def run(config: BaseConfig):
 
 def resolve_task_config(task: str):
     if task == "anymal_d_flat":
-        config = AnymalDFlatConfig()
-        return config
+        return AnymalDFlatConfig()
+    elif task == "minipi_flat":
+        return MiniPiFlatConfig()
+    elif task == "g1_flat":
+        return G1FlatConfig()
     else:
         raise ValueError(f"Unknown task: {task}")
 
